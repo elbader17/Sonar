@@ -6,7 +6,7 @@
 
 Sonar is a Go framework designed to solve the **"Fragile Selector Problem"** in web scraping. Instead of relying on brittle CSS selectors (like `div.css-1xy3 > span`) that break whenever a website updates its layout, Sonar uses **Semantic Anchors** (human-readable text) and **Spatial Traversal** (relative positioning) to locate data.
 
-If a human can find "Total Price" and look to the right to see "", Sonar can too—regardless of the underlying DOM structure.
+If a human can find "Total Price" and look to the right to see "$500", Sonar can too—regardless of the underlying DOM structure.
 
 ---
 
@@ -59,7 +59,7 @@ func main() {
 	}
 
 	// 3. Find "Total:" and get the element immediately to its right
-	// HTML: <div><span>Total:</span> <strong>.00</strong></div>
+	// HTML: <div><span>Total:</span> <strong>$99.00</strong></div>
 	price := page.Ping("Total:").Right(1).Text()
 	
 	fmt.Println("Extracted Price:", price)
@@ -113,6 +113,15 @@ Methods to get data out of the node you matched.
 | `Text()` | Returns the trimmed text content of the node and its children. |
 | `Attr(name)` | Returns the value of an attribute (e.g., `href`, `src`, `class`). |
 
+### 5. Interaction (Static Driver Supported)
+
+Even with the Static driver, Sonar can simulate interactions by manipulating the in-memory DOM and performing subsequent requests.
+
+| Method | Description | Behavior (Static Driver) |
+| :--- | :--- | :--- |
+| `Type(text)` | Simulates typing into an input. | Updates the `value` attribute of the in-memory `<input>` node. |
+| `Click()` | Simulates a click. | **Links (`<a>`):** Navigates to the `href`.<br>**Submit Buttons:** Finds the parent form, collects all input values, and performs a POST submission. |
+
 ---
 
 ## 🧩 Common Patterns & Recipes
@@ -144,16 +153,23 @@ status := page.Ping("Server-01").Right(2).Text()
 
 ### Scenario B: Forms
 
-**Goal:** Fill out a login form reliably.
+**Goal:** Fill out a login form reliably without using IDs.
 
 ```go
-// Finds <label>Username</label> -> finds associated <input>
-userField := page.Ping("Username").NextInput() 
+// 1. Find inputs relative to their labels
+userField := page.Ping("Username").NextInput()
 passField := page.Ping("Password").NextInput()
 
-// Note: Interaction methods (Type/Click) require the Dynamic driver.
-// For Static driver, you would extract the 'name' attribute to build a POST request.
-fmt.Println("User input name:", userField.Attr("name"))
+// 2. Fill them out (updates in-memory DOM)
+userField.Type("admin")
+passField.Type("secret123")
+
+// 3. Submit the form
+dashboardPage, err := page.Ping("Login").Click()
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println("Logged in:", dashboardPage.URL)
 ```
 
 ### Scenario C: Lists / Key-Value Pairs
@@ -184,7 +200,7 @@ date := page.Ping("Date:").Right(1).Text()
 -   **Backed by:** `chromedp` or similar.
 -   **Pros:** Full JavaScript execution, screenshots, clicking, typing.
 -   **Cons:** Slower, requires browser binary.
--   **Status:** Interface defined (`Type`, `Click`), but implementation is currently a placeholder to keep the core lightweight.
+-   **Status:** Interface defined, but implementation is currently a placeholder to keep the core lightweight.
 
 ---
 

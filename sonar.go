@@ -31,7 +31,6 @@ func New(cfg Config) *Sonar {
 	if cfg.Driver == Static {
 		drv = newStaticDriver(cfg.Timeout)
 	} else {
-		// Placeholder for dynamic driver or default to static
 		if cfg.Driver == "" {
 			drv = newStaticDriver(cfg.Timeout)
 		} else {
@@ -56,15 +55,17 @@ func (s *Sonar) Navigate(url string) (*Page, error) {
 // Driver interface defines the methods a backend must implement.
 type Driver interface {
 	Navigate(url string) (*Page, error)
+	Submit(url string, values map[string]string) (*Page, error)
 }
 
 // Page represents a loaded web page.
 type Page struct {
-	Root *Node
+	Root   *Node
+	URL    string
+	Driver Driver
 }
 
 // Ping finds the first visible node with exact text (trimmed).
-// This is the entry point for finding anchors on the page.
 func (p *Page) Ping(text string) *Node {
 	if p.Root == nil {
 		return nil
@@ -75,12 +76,14 @@ func (p *Page) Ping(text string) *Node {
 // Node represents a DOM element with spatial capabilities.
 type Node struct {
 	impl NodeImplementation
+	page *Page
 }
 
 // NodeImplementation is the interface for the underlying node (HTML node or Chrome node).
 type NodeImplementation interface {
 	Text() string
 	Attr(name string) string
+	SetAttr(name, value string)
 	Parent() NodeImplementation
 	Children() []NodeImplementation
 	NextSibling() NodeImplementation
@@ -92,4 +95,8 @@ type noopDriver struct{}
 
 func (d *noopDriver) Navigate(url string) (*Page, error) {
 	return nil, fmt.Errorf("dynamic driver not implemented (requires external dependencies)")
+}
+
+func (d *noopDriver) Submit(url string, values map[string]string) (*Page, error) {
+	return nil, fmt.Errorf("dynamic driver not implemented")
 }
