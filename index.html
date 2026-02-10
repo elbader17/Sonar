@@ -1,0 +1,807 @@
+<!DOCTYPE html>
+<html lang="en" class="scroll-smooth">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sonar - Semantic & Spatial Data Extraction</title>
+    
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Inter:wght@300;400;600&display=swap" rel="stylesheet">
+    
+    <!-- Tailwind CSS (via CDN) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        /* --- Custom CSS --- */
+        :root {
+            --bg-depths: #020617;
+            --radar-green: #10b981;
+            --radar-cyan: #06b6d4;
+            --radar-dim: rgba(6, 182, 212, 0.1);
+            --grid-color: rgba(6, 182, 212, 0.05);
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--bg-depths);
+            color: #cbd5e1;
+            margin: 0;
+            overflow-x: hidden;
+        }
+        
+        h1, h2, h3, .font-tech {
+            font-family: 'Share Tech Mono', monospace;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+
+        /* Radar Grid Background */
+        .sonar-bg {
+            background-color: var(--bg-depths);
+            background-image: 
+            radial-gradient(circle at 50% 50%, rgba(6, 182, 212, 0.15) 0%, transparent 50%),
+            linear-gradient(rgba(6, 182, 212, 0.03) 1px, transparent 1px),
+            linear-gradient(90deg, rgba(6, 182, 212, 0.03) 1px, transparent 1px);
+            background-size: 100% 100%, 40px 40px, 40px 40px;
+        }
+
+        .scan-line {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(to bottom, transparent 50%, rgba(6, 182, 212, 0.02) 51%, transparent 51%);
+            background-size: 100% 4px;
+            pointer-events: none;
+            z-index: 50;
+        }
+
+        .hud-panel {
+            background: rgba(2, 6, 23, 0.8);
+            border: 1px solid rgba(6, 182, 212, 0.3);
+            box-shadow: 0 0 15px rgba(6, 182, 212, 0.1), inset 0 0 20px rgba(6, 182, 212, 0.05);
+            backdrop-filter: blur(4px);
+            position: relative;
+        }
+
+        .hud-panel::before {
+            content: '';
+            position: absolute;
+            top: -1px; left: -1px;
+            width: 10px; height: 10px;
+            border-top: 2px solid var(--radar-cyan);
+            border-left: 2px solid var(--radar-cyan);
+        }
+        .hud-panel::after {
+            content: '';
+            position: absolute;
+            bottom: -1px; right: -1px;
+            width: 10px; height: 10px;
+            border-bottom: 2px solid var(--radar-cyan);
+            border-right: 2px solid var(--radar-cyan);
+        }
+
+        .radar-line {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 50%;
+            height: 2px;
+            background: linear-gradient(90deg, transparent, var(--radar-cyan));
+            transform-origin: left center;
+            animation: radar-spin 4s linear infinite;
+            box-shadow: 0 0 15px var(--radar-cyan);
+        }
+
+        @keyframes radar-spin {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+
+        .blip {
+            position: absolute;
+            width: 8px;
+            height: 8px;
+            background: var(--radar-green);
+            border-radius: 50%;
+            box-shadow: 0 0 10px var(--radar-green);
+            animation: pulse-blip 2s infinite;
+        }
+
+        @keyframes pulse-blip {
+            0% { transform: scale(1); opacity: 1; box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
+            70% { transform: scale(1); opacity: 0.5; box-shadow: 0 0 0 10px rgba(16, 185, 129, 0); }
+            100% { transform: scale(1); opacity: 1; box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+        }
+
+        .text-glow {
+            text-shadow: 0 0 10px rgba(6, 182, 212, 0.5);
+        }
+
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar {
+            width: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #020617; 
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #0f4c5c; 
+        }
+
+        /* Code Syntax Highlighting */
+        .syntax-keyword { color: #c678dd; } 
+        .syntax-string { color: #98c379; }  
+        .syntax-func { color: #61afef; }    
+        .syntax-comment { color: #5c6370; font-style: italic; } 
+        .syntax-type { color: #d19a66; }    
+
+        /* Animation for Scan Beam */
+        @keyframes scan {
+            0%, 100% { top: 0%; opacity: 0; }
+            50% { opacity: 1; }
+            100% { top: 100%; opacity: 0; }
+        }
+        .animate-scan {
+            animation: scan 3s ease-in-out infinite;
+        }
+
+        /* Mobile Menu Transitions */
+        #mobile-menu {
+            transition: max-height 0.3s ease-in-out, opacity 0.3s ease-in-out;
+            max-height: 0;
+            opacity: 0;
+            overflow: hidden;
+        }
+        #mobile-menu.open {
+            max-height: 300px;
+            opacity: 1;
+        }
+    </style>
+</head>
+<body class="selection:bg-cyan-500/30 selection:text-cyan-200">
+
+    <div class="scan-line"></div>
+
+    <!-- Navbar -->
+    <nav class="fixed top-0 w-full z-50 border-b border-cyan-900/50 bg-[#020617]/95 backdrop-blur-md">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex items-center justify-between h-16">
+                <!-- Logo -->
+                <div class="flex items-center gap-3">
+                    <div class="relative">
+                        <i data-lucide="radar" class="h-8 w-8 text-cyan-400 animate-pulse"></i>
+                        <div class="absolute inset-0 bg-cyan-400 blur-lg opacity-20"></div>
+                    </div>
+                    <span class="text-xl font-bold tracking-widest text-white font-tech">SONAR<span class="text-cyan-500 text-xs align-top opacity-70">_V1.1</span></span>
+                </div>
+
+                <!-- Desktop Menu -->
+                <div class="hidden md:flex items-center gap-8">
+                    <div class="flex items-baseline space-x-8 font-tech text-sm">
+                        <a href="#philosophy" class="text-cyan-200/70 hover:text-cyan-400 transition-colors px-3 py-2 uppercase" data-i18n="nav_philosophy">[ Philosophy ]</a>
+                        <a href="#how-it-works" class="text-cyan-200/70 hover:text-cyan-400 transition-colors px-3 py-2 uppercase" data-i18n="nav_system">[ System ]</a>
+                        <a href="#api" class="text-cyan-200/70 hover:text-cyan-400 transition-colors px-3 py-2 uppercase" data-i18n="nav_api">[ API_Ref ]</a>
+                    </div>
+                    
+                    <!-- Language Toggle -->
+                    <button id="lang-toggle-desktop" class="font-tech text-xs border border-cyan-700 text-cyan-400 px-3 py-1 hover:bg-cyan-900/50 transition-colors">
+                        EN
+                    </button>
+
+                    <a href="https://github.com/elbader17/Sonar" target="_blank" rel="noreferrer" class="border border-cyan-900 hover:border-cyan-500 hover:bg-cyan-950 text-cyan-400 px-4 py-1 transition-all flex items-center gap-2 font-tech text-sm">
+                        <i data-lucide="github" width="14" height="14"></i> ::GITHUB
+                    </a>
+                </div>
+
+                <!-- Mobile Menu Button & Lang Toggle -->
+                <div class="md:hidden flex items-center gap-4">
+                    <button id="lang-toggle-mobile" class="font-tech text-xs border border-cyan-700 text-cyan-400 px-2 py-1 hover:bg-cyan-900/50 transition-colors">
+                        EN
+                    </button>
+                    <button id="mobile-menu-btn" class="text-cyan-400 hover:text-white">
+                        <i data-lucide="menu" width="24" height="24"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Mobile Menu Overlay -->
+        <div id="mobile-menu" class="md:hidden bg-[#020617] border-b border-cyan-900/50">
+            <div class="px-2 pt-2 pb-3 space-y-1 sm:px-3 font-tech">
+                <a href="#philosophy" class="text-cyan-200/70 hover:text-cyan-400 block px-3 py-2 text-base font-medium" data-i18n="nav_philosophy">[ Philosophy ]</a>
+                <a href="#how-it-works" class="text-cyan-200/70 hover:text-cyan-400 block px-3 py-2 text-base font-medium" data-i18n="nav_system">[ System ]</a>
+                <a href="#api" class="text-cyan-200/70 hover:text-cyan-400 block px-3 py-2 text-base font-medium" data-i18n="nav_api">[ API_Ref ]</a>
+                <a href="https://github.com/elbader17/Sonar" target="_blank" class="text-cyan-400 block px-3 py-2 text-base font-medium border-t border-cyan-900/30 mt-2">
+                    :: GITHUB_REPO
+                </a>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Hero Section -->
+    <div class="relative min-h-screen flex items-center justify-center sonar-bg overflow-hidden pt-16">
+        <!-- Background Elements -->
+        <div class="absolute inset-0 overflow-hidden pointer-events-none select-none opacity-40">
+            <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[40vw] h-[40vw] border border-cyan-900/30 rounded-full"></div>
+            <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[60vw] h-[60vw] border border-cyan-900/20 rounded-full"></div>
+            <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[80vw] h-[80vw] border border-cyan-900/10 rounded-full"></div>
+            <div class="absolute top-0 left-1/2 h-full w-[1px] bg-cyan-900/20"></div>
+            <div class="absolute top-1/2 left-0 w-full h-[1px] bg-cyan-900/20"></div>
+            <div class="radar-line"></div>
+        </div>
+        
+        <div class="blip top-1/4 left-1/4"></div>
+        <div class="blip bottom-1/3 right-1/3" style="animation-delay: 1s;"></div>
+        
+        <div class="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center z-10 w-full">
+            <div class="inline-flex items-center gap-3 px-4 py-1 border border-emerald-500/30 bg-emerald-950/20 text-emerald-400 text-xs font-tech tracking-widest uppercase mb-8">
+                <span class="w-2 h-2 bg-emerald-500 rounded-full animate-ping"></span>
+                <span data-i18n="hero_status">System Status: Active</span>
+            </div>
+            
+            <h1 class="text-4xl sm:text-5xl md:text-7xl font-bold text-white tracking-tight mb-6 text-glow">
+                <span data-i18n="hero_title">SEMANTIC & SPATIAL</span><br/>
+                <span class="text-cyan-400" data-i18n="hero_subtitle">DATA EXTRACTION</span>
+            </h1>
+            
+            <p class="mt-6 max-w-2xl mx-auto text-base sm:text-xl text-cyan-200/60 font-light border-l-2 border-cyan-500/50 pl-4 text-left font-mono whitespace-pre-line" data-i18n="hero_logs">
+                &gt; Initiating search protocol...
+                &gt; Detecting stable elements...
+                &gt; Spatial navigation activated.
+            </p>
+
+            <div class="mt-12 flex flex-col sm:flex-row justify-center gap-4 sm:gap-6">
+                <div id="copy-container"
+                    class="flex items-center justify-between sm:justify-start bg-black/60 border border-cyan-700/50 p-2 pr-6 cursor-pointer hover:border-cyan-400 hover:shadow-[0_0_20px_rgba(6,182,212,0.3)] transition-all group backdrop-blur-sm w-full sm:w-auto">
+                    <div class="flex items-center overflow-hidden">
+                        <div class="px-3 py-2 bg-cyan-950/50 border-r border-cyan-800 text-cyan-500 font-mono text-sm mr-4 group-hover:bg-cyan-900/50 transition-colors">
+                            $
+                        </div>
+                        <code id="cmd-text" class="font-mono text-cyan-300 text-xs sm:text-sm lg:text-lg tracking-wide whitespace-nowrap overflow-hidden text-ellipsis">go get github.com/elbader17/Sonar</code>
+                    </div>
+                    <div class="ml-4 text-cyan-700 group-hover:text-cyan-400 transition-colors shrink-0" id="copy-icon-container">
+                        <i data-lucide="copy" width="20" height="20"></i>
+                    </div>
+                </div>
+                
+                <a href="#api" class="px-8 py-3 bg-cyan-600/20 hover:bg-cyan-600/40 border border-cyan-500 text-cyan-300 font-tech tracking-wider uppercase hover:shadow-[0_0_25px_rgba(6,182,212,0.4)] transition-all flex items-center justify-center gap-3 w-full sm:w-auto">
+                    <i data-lucide="terminal" width="18" height="18"></i>
+                    <span data-i18n="cta_docs">Read_Docs</span>
+                </a>
+            </div>
+        </div>
+        
+        <div class="absolute bottom-0 left-0 w-full h-32 bg-gradient-to-t from-[#020617] to-transparent"></div>
+    </div>
+
+    <!-- Comparison Section -->
+    <div id="philosophy" class="py-16 sm:py-24 bg-[#020617] relative">
+        <div class="absolute inset-0 bg-[url('https://www.transparenttextures.com/patterns/dark-matter.png')] opacity-20"></div>
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
+            <div class="grid md:grid-cols-2 gap-12 sm:gap-16 items-center">
+                <div>
+                    <h2 class="text-2xl sm:text-3xl font-bold text-white mb-8 flex items-center gap-3">
+                        <i data-lucide="crosshair" class="text-red-500"></i>
+                        <span data-i18n="philo_title">Target Acquisition</span>
+                    </h2>
+                    
+                    <div class="space-y-6">
+                        <div class="p-4 border-l-2 border-red-500/50 bg-red-950/10">
+                            <h3 class="text-red-400 text-sm mb-2 font-mono" data-i18n="status_crit">STATUS: CRITICAL</h3>
+                            <p class="text-slate-400 leading-relaxed text-sm sm:text-base" data-i18n="desc_crit">
+                                CSS selectors are unstable targets. A minimal layout change breaks the extraction chain. It's noise in the system.
+                            </p>
+                            <code class="block mt-3 font-mono text-xs text-red-300 bg-red-950/20 p-2 border border-red-900/50 overflow-x-auto">
+                                div.main &gt; div:nth-child(3) &gt; span.price
+                            </code>
+                        </div>
+
+                        <div class="p-4 border-l-2 border-emerald-500 bg-emerald-950/10">
+                            <h3 class="text-emerald-400 text-sm mb-2 font-mono" data-i18n="status_conf">STATUS: CONFIRMED</h3>
+                            <p class="text-slate-400 leading-relaxed text-sm sm:text-base" data-i18n="desc_conf">
+                                Sonar operates like a human: Identifies a visual anchor ("Total") and scans the immediate environment. Robust. Precise.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="relative font-mono text-sm hidden sm:block">
+                    <!-- Sonar Visualization (Hidden on very small screens to save space if needed, or kept) -->
+                    <div class="hud-panel p-1 rounded-sm">
+                        <div class="bg-black/80 p-6 relative overflow-hidden">
+                            <div class="absolute top-0 left-0 w-full h-1 bg-cyan-500/50 shadow-[0_0_15px_rgba(6,182,212,1)] animate-scan"></div>
+                            <div class="flex flex-col gap-4 opacity-50 blur-[1px]">
+                                <div class="h-4 w-3/4 bg-slate-800 rounded"></div>
+                                <div class="h-4 w-1/2 bg-slate-800 rounded"></div>
+                                <div class="h-20 w-full bg-slate-800/50 border border-slate-700 rounded p-4 flex gap-4">
+                                    <div class="w-1/3 h-full bg-slate-700"></div>
+                                    <div class="w-2/3 h-full bg-slate-700"></div>
+                                </div>
+                            </div>
+                            <div class="absolute inset-0 flex items-center justify-center">
+                                <div class="relative">
+                                    <div class="absolute -inset-4 border border-emerald-500/50 rounded-full animate-ping"></div>
+                                    <div class="bg-emerald-900/80 border border-emerald-500 text-emerald-300 px-4 py-2 rounded shadow-[0_0_20px_rgba(16,185,129,0.3)] flex items-center gap-3">
+                                        <i data-lucide="anchor" width="16"></i>
+                                        <span>Ping("Total")</span>
+                                        <i data-lucide="move-right" width="16"></i>
+                                        <span class="text-white font-bold">$125.00</span>
+                                    </div>
+                                    <div class="absolute left-1/2 top-full h-12 w-[1px] bg-emerald-500/50"></div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="bg-cyan-950/50 p-2 text-xs text-cyan-400 flex justify-between border-t border-cyan-900">
+                            <span>COORDS: SPATIAL_REL_01</span>
+                            <span>MATCH: 99.9%</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Steps Section -->
+    <div id="how-it-works" class="py-16 sm:py-24 bg-[#03091e] border-y border-cyan-900/30">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="text-center mb-12 sm:mb-16">
+                <h2 class="text-2xl sm:text-3xl font-bold text-white flex items-center justify-center gap-3">
+                    <i data-lucide="waves" class="text-cyan-500"></i>
+                    <span data-i18n="steps_title">Three-Phase Protocol</span>
+                </h2>
+            </div>
+
+            <div class="grid md:grid-cols-3 gap-6">
+                <!-- Step 1 -->
+                <div class="hud-panel p-6 sm:p-8 group hover:bg-cyan-900/10 transition-colors">
+                    <div class="flex justify-between items-start mb-6">
+                        <div class="p-3 bg-slate-900/80 border border-slate-700 rounded-sm">
+                            <i data-lucide="anchor" class="text-emerald-400" width="28" height="28"></i>
+                        </div>
+                        <span class="text-[10px] font-mono text-slate-500 border border-slate-800 px-1">01</span>
+                    </div>
+                    <h3 class="text-lg sm:text-xl text-white mb-2 tracking-widest" data-i18n="step1_title">PING (ANCHOR)</h3>
+                    <div class="h-[1px] w-12 bg-cyan-500/50 mb-4 group-hover:w-full transition-all duration-500"></div>
+                    <p class="text-cyan-100/60 mb-6 font-light text-sm" data-i18n="step1_desc">Emit signal. Locate stable text element.</p>
+                </div>
+                
+                <!-- Step 2 -->
+                <div class="hud-panel p-6 sm:p-8 group hover:bg-cyan-900/10 transition-colors">
+                    <div class="flex justify-between items-start mb-6">
+                        <div class="p-3 bg-slate-900/80 border border-slate-700 rounded-sm">
+                            <i data-lucide="scan-line" class="text-cyan-400" width="28" height="28"></i>
+                        </div>
+                        <span class="text-[10px] font-mono text-slate-500 border border-slate-800 px-1">02</span>
+                    </div>
+                    <h3 class="text-lg sm:text-xl text-white mb-2 tracking-widest" data-i18n="step2_title">ECHO (SWEEP)</h3>
+                    <div class="h-[1px] w-12 bg-cyan-500/50 mb-4 group-hover:w-full transition-all duration-500"></div>
+                    <p class="text-cyan-100/60 mb-6 font-light text-sm" data-i18n="step2_desc">Spatial navigation relative to signal return.</p>
+                </div>
+
+                <!-- Step 3 -->
+                <div class="hud-panel p-6 sm:p-8 group hover:bg-cyan-900/10 transition-colors">
+                    <div class="flex justify-between items-start mb-6">
+                        <div class="p-3 bg-slate-900/80 border border-slate-700 rounded-sm">
+                            <i data-lucide="box-select" class="text-blue-400" width="28" height="28"></i>
+                        </div>
+                        <span class="text-[10px] font-mono text-slate-500 border border-slate-800 px-1">03</span>
+                    </div>
+                    <h3 class="text-lg sm:text-xl text-white mb-2 tracking-widest" data-i18n="step3_title">CAPTURE (EXTRACT)</h3>
+                    <div class="h-[1px] w-12 bg-cyan-500/50 mb-4 group-hover:w-full transition-all duration-500"></div>
+                    <p class="text-cyan-100/60 mb-6 font-light text-sm" data-i18n="step3_desc">Data acquisition from localized target.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Code Demo Section -->
+    <div class="py-16 sm:py-24 bg-[#020617] relative overflow-hidden">
+        <div class="absolute inset-0" style="
+            background-image: linear-gradient(rgba(6, 182, 212, 0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(6, 182, 212, 0.05) 1px, transparent 1px);
+            background-size: 20px 20px;"></div>
+
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
+            <div class="grid lg:grid-cols-12 gap-12">
+                <div class="lg:col-span-4 self-center">
+                    <h2 class="text-2xl sm:text-3xl text-white mb-6 whitespace-pre-line" data-i18n="code_title">SYSTEM
+INTEGRATION</h2>
+                    <p class="text-slate-400 mb-8 font-mono text-sm leading-relaxed border-l border-slate-700 pl-4 whitespace-pre-line" data-i18n="code_desc">
+                        &gt; Static Driver (Native)
+                        &gt; Minimal dependencies
+                        &gt; Optimized performance
+                    </p>
+                    
+                    <div class="space-y-4">
+                        <div class="flex items-center gap-4 text-cyan-300/80">
+                            <i data-lucide="zap" class="text-yellow-500" width="18"></i>
+                            <span class="font-tech text-sm tracking-wider" data-i18n="code_lat">LATENCY: LOW</span>
+                        </div>
+                        <div class="flex items-center gap-4 text-cyan-300/80">
+                            <i data-lucide="layers" class="text-purple-500" width="18"></i>
+                            <span class="font-tech text-sm tracking-wider" data-i18n="code_res">RESOURCES: MINIMAL</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="lg:col-span-8">
+                    <div class="hud-panel rounded-lg overflow-hidden">
+                        <div class="flex items-center justify-between px-4 py-2 bg-[#050b14] border-b border-cyan-900/50">
+                            <div class="flex gap-2">
+                                <div class="w-2 h-2 rounded-full bg-red-500/50"></div>
+                                <div class="w-2 h-2 rounded-full bg-yellow-500/50"></div>
+                                <div class="w-2 h-2 rounded-full bg-green-500/50"></div>
+                            </div>
+                            <span class="text-xs text-cyan-700 font-mono tracking-widest">SOURCE: MAIN.GO</span>
+                        </div>
+                        <div class="p-6 bg-[#02040a] overflow-x-auto">
+<pre class="font-mono text-xs sm:text-sm leading-relaxed" id="code-block">
+<code><span class="syntax-keyword">package</span> main
+
+<span class="syntax-keyword">import</span> (
+    <span class="syntax-string">"fmt"</span>
+    <span class="syntax-string">"sonar"</span>
+)
+
+<span class="syntax-keyword">func</span> <span class="syntax-func">main</span>() {
+    <span class="syntax-comment">// &gt; INITIATING SONAR SEQUENCE</span>
+    s := sonar.<span class="syntax-func">New</span>(sonar.Config{
+        Driver: sonar.Static,
+    })
+
+    <span class="syntax-comment">// &gt; ACQUIRING URL TARGET</span>
+    page, _ := s.<span class="syntax-func">Navigate</span>(<span class="syntax-string">"https://target.com/invoice/x"</span>)
+
+    <span class="syntax-comment">// &gt; PING: "Total" | ECHO: Right(1) | CAPTURE</span>
+    <span class="syntax-comment">// HTML: &lt;div&gt;&lt;span&gt;Total:&lt;/span&gt; &lt;strong&gt;$100.00&lt;/strong&gt;&lt;/div&gt;</span>
+    val := page.<span class="syntax-func">Ping</span>(<span class="syntax-string">"Total:"</span>).<span class="syntax-func">Right</span>(<span class="syntax-type">1</span>).<span class="syntax-func">Text</span>()
+    
+    fmt.<span class="syntax-func">Printf</span>(<span class="syntax-string">"EXTRACTED DATA: %s\n"</span>, val)
+}</code>
+</pre>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- API Grid Section -->
+    <div id="api" class="py-16 sm:py-20 bg-[#020617] relative">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex items-center mb-12 gap-4">
+                <div class="h-[2px] flex-1 bg-cyan-900/30"></div>
+                <h2 class="text-xl sm:text-2xl font-bold text-cyan-500 font-tech whitespace-nowrap" data-i18n="api_title">:: COMMAND DICTIONARY</h2>
+                <div class="h-[2px] flex-1 bg-cyan-900/30"></div>
+            </div>
+            
+            <div class="grid lg:grid-cols-3 gap-8">
+                <!-- Locators -->
+                <div>
+                    <h3 class="text-emerald-400 font-bold mb-4 flex items-center gap-2 font-mono text-sm" data-i18n="api_loc">
+                        <i data-lucide="anchor" width="16"></i> MODULE: PING (LOCATORS)
+                    </h3>
+                    <div class="border border-emerald-900/30 bg-emerald-950/5">
+                        <table class="w-full text-left text-sm text-slate-400 font-mono">
+                            <tbody class="divide-y divide-emerald-900/30">
+                                <tr>
+                                    <td class="p-3 text-emerald-300">Ping(text)</td>
+                                    <td class="p-3 opacity-70" data-i18n="row_ping">Exact text search.</td>
+                                </tr>
+                                <tr>
+                                    <td class="p-3 text-emerald-300">PingFuzzy(rx)</td>
+                                    <td class="p-3 opacity-70" data-i18n="row_fuzzy">Approximate search (Regex).</td>
+                                </tr>
+                                <tr>
+                                    <td class="p-3 text-emerald-300">PingIcon(lbl)</td>
+                                    <td class="p-3 opacity-70" data-i18n="row_icon">Search by metadata (alt/aria).</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Traversal -->
+                <div>
+                    <h3 class="text-cyan-400 font-bold mb-4 flex items-center gap-2 font-mono text-sm" data-i18n="api_trav">
+                        <i data-lucide="move-right" width="16"></i> MODULE: ECHO (TRAVERSAL)
+                    </h3>
+                    <div class="border border-cyan-900/30 bg-cyan-950/5">
+                        <table class="w-full text-left text-sm text-slate-400 font-mono">
+                            <tbody class="divide-y divide-cyan-900/30">
+                                <tr>
+                                    <td class="p-3 text-cyan-300">Right(n)</td>
+                                    <td class="p-3 opacity-70" data-i18n="row_right">Horizontal shift (+X).</td>
+                                </tr>
+                                <tr>
+                                    <td class="p-3 text-cyan-300">Below(n)</td>
+                                    <td class="p-3 opacity-70" data-i18n="row_below">Vertical shift (+Y).</td>
+                                </tr>
+                                <tr>
+                                    <td class="p-3 text-cyan-300">Inside()</td>
+                                    <td class="p-3 opacity-70" data-i18n="row_inside">Enter first child.</td>
+                                </tr>
+                                <tr>
+                                    <td class="p-3 text-cyan-300">Container(tag)</td>
+                                    <td class="p-3 opacity-70" data-i18n="row_cont">Hierarchical ascent (Parent).</td>
+                                </tr>
+                                <tr>
+                                    <td class="p-3 text-cyan-300">NextInput()</td>
+                                    <td class="p-3 opacity-70" data-i18n="row_input">Nearest input to node.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Action/Interaction -->
+                <div>
+                    <h3 class="text-purple-400 font-bold mb-4 flex items-center gap-2 font-mono text-sm" data-i18n="api_act">
+                        <i data-lucide="zap" width="16"></i> MODULE: ACT (INTERACTION)
+                    </h3>
+                    <div class="border border-purple-900/30 bg-purple-950/5">
+                        <table class="w-full text-left text-sm text-slate-400 font-mono">
+                            <tbody class="divide-y divide-purple-900/30">
+                                <tr>
+                                    <td class="p-3 text-purple-300">Text()</td>
+                                    <td class="p-3 opacity-70" data-i18n="row_text">Extract text content.</td>
+                                </tr>
+                                <tr>
+                                    <td class="p-3 text-purple-300">Attr(name)</td>
+                                    <td class="p-3 opacity-70" data-i18n="row_attr">Extract attribute value.</td>
+                                </tr>
+                                <tr>
+                                    <td class="p-3 text-purple-300">Type(text)</td>
+                                    <td class="p-3 opacity-70" data-i18n="row_type">Simulate typing input.</td>
+                                </tr>
+                                <tr>
+                                    <td class="p-3 text-purple-300">Click()</td>
+                                    <td class="p-3 opacity-70" data-i18n="row_click">Simulate click / submit.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </div>
+
+    <!-- Footer -->
+    <footer class="bg-black border-t border-cyan-900 py-8 text-center font-mono text-xs">
+        <div class="flex justify-center items-center gap-2 mb-4 opacity-50 hover:opacity-100 transition-opacity">
+            <i data-lucide="radar" class="text-cyan-600" width="16"></i>
+            <span class="text-cyan-600">SONAR_FW // BUILD_2026</span>
+        </div>
+        <div class="text-slate-600" data-i18n="footer_msg">
+            TRANSMISSION ENDED.
+        </div>
+    </footer>
+
+    <script>
+        // --- Translations Dictionary ---
+        const translations = {
+            en: {
+                nav_philosophy: "[ Philosophy ]",
+                nav_system: "[ System ]",
+                nav_api: "[ API_Ref ]",
+                hero_status: "System Status: Active",
+                hero_title: "SEMANTIC & SPATIAL",
+                hero_subtitle: "DATA EXTRACTION",
+                hero_logs: "> Initiating search protocol...\n> Detecting stable elements...\n> Spatial navigation activated.",
+                cta_docs: "Read_Docs",
+                philo_title: "Target Acquisition",
+                status_crit: "STATUS: CRITICAL",
+                desc_crit: "CSS selectors are unstable targets. A minimal layout change breaks the extraction chain. It's noise in the system.",
+                status_conf: "STATUS: CONFIRMED",
+                desc_conf: "Sonar operates like a human: Identifies a visual anchor (\"Total\") and scans the immediate environment. Robust. Precise.",
+                steps_title: "Three-Phase Protocol",
+                step1_title: "PING (ANCHOR)",
+                step1_desc: "Emit signal. Locate stable text element.",
+                step2_title: "ECHO (SWEEP)",
+                step2_desc: "Spatial navigation relative to signal return.",
+                step3_title: "CAPTURE (EXTRACT)",
+                step3_desc: "Data acquisition from localized target.",
+                code_title: "SYSTEM\nINTEGRATION",
+                code_desc: "> Static Driver (Native)\n> Minimal dependencies\n> Optimized performance",
+                code_lat: "LATENCY: LOW",
+                code_res: "RESOURCES: MINIMAL",
+                api_title: ":: COMMAND DICTIONARY",
+                api_loc: "MODULE: PING (LOCATORS)",
+                row_ping: "Exact text search.",
+                row_fuzzy: "Approximate search (Regex).",
+                row_icon: "Search by metadata (alt/aria).",
+                api_trav: "MODULE: ECHO (TRAVERSAL)",
+                row_right: "Horizontal shift (+X).",
+                row_below: "Vertical shift (+Y).",
+                row_inside: "Enter first child.",
+                row_cont: "Hierarchical ascent (Parent).",
+                row_input: "Nearest input to node.",
+                api_act: "MODULE: ACT (INTERACTION)",
+                row_text: "Extract text content.",
+                row_attr: "Extract attribute value.",
+                row_type: "Simulate typing input.",
+                row_click: "Simulate click / submit.",
+                footer_msg: "TRANSMISSION ENDED."
+            },
+            es: {
+                nav_philosophy: "[ Filosofía ]",
+                nav_system: "[ Sistema ]",
+                nav_api: "[ API_Ref ]",
+                hero_status: "Sistema: Activo",
+                hero_title: "EXTRACCIÓN DE DATOS",
+                hero_subtitle: "SEMÁNTICA Y ESPACIAL",
+                hero_logs: "> Iniciando protocolo de búsqueda...\n> Detectando elementos estables...\n> Navegación espacial activada.",
+                cta_docs: "Leer_Docs",
+                philo_title: "Adquisición de Objetivo",
+                status_crit: "ESTADO: CRÍTICO",
+                desc_crit: "Los selectores CSS son objetivos inestables. Un cambio mínimo en el layout rompe la cadena de extracción. Es ruido en el sistema.",
+                status_conf: "ESTADO: CONFIRMADO",
+                desc_conf: "Sonar opera como un humano: Identifica un ancla visual (\"Total\") y escanea el entorno inmediato. Robusto. Preciso.",
+                steps_title: "Protocolo de Tres Fases",
+                step1_title: "PING (ANCLAR)",
+                step1_desc: "Emitir señal. Localizar elemento de texto estable.",
+                step2_title: "ECHO (BARRIDO)",
+                step2_desc: "Navegación espacial relativa al retorno de señal.",
+                step3_title: "CAPTURE (EXTRAER)",
+                step3_desc: "Adquisición de datos del objetivo localizado.",
+                code_title: "INTEGRACIÓN\nDE SISTEMAS",
+                code_desc: "> Driver Estático (Nativo)\n> Dependencias mínimas\n> Rendimiento optimizado",
+                code_lat: "LATENCIA: BAJA",
+                code_res: "RECURSOS: MÍNIMOS",
+                api_title: ":: DICCIONARIO DE COMANDOS",
+                api_loc: "MODULO: PING (LOCALIZAR)",
+                row_ping: "Búsqueda exacta de texto.",
+                row_fuzzy: "Búsqueda aproximada (Regex).",
+                row_icon: "Búsqueda por metadatos (alt/aria).",
+                api_trav: "MODULO: ECHO (NAVEGAR)",
+                row_right: "Desplazamiento horizontal (+X).",
+                row_below: "Desplazamiento vertical (+Y).",
+                row_inside: "Entrar al primer hijo.",
+                row_cont: "Ascenso jerárquico (Parent).",
+                row_input: "Input más cercano al nodo.",
+                api_act: "MODULO: ACT (INTERACCIÓN)",
+                row_text: "Extraer contenido de texto.",
+                row_attr: "Extraer valor de atributo.",
+                row_type: "Simular escritura en input.",
+                row_click: "Simular click / submit.",
+                footer_msg: "TRANSMISIÓN FINALIZADA."
+            }
+        };
+
+        const codeComments = {
+            en: `<code><span class="syntax-keyword">package</span> main
+
+<span class="syntax-keyword">import</span> (
+    <span class="syntax-string">"fmt"</span>
+    <span class="syntax-string">"sonar"</span>
+)
+
+<span class="syntax-keyword">func</span> <span class="syntax-func">main</span>() {
+    <span class="syntax-comment">// &gt; INITIATING SONAR SEQUENCE</span>
+    s := sonar.<span class="syntax-func">New</span>(sonar.Config{
+        Driver: sonar.Static,
+    })
+
+    <span class="syntax-comment">// &gt; ACQUIRING URL TARGET</span>
+    page, _ := s.<span class="syntax-func">Navigate</span>(<span class="syntax-string">"https://target.com/invoice/x"</span>)
+
+    <span class="syntax-comment">// &gt; PING: "Total" | ECHO: Right(1) | CAPTURE</span>
+    <span class="syntax-comment">// HTML: &lt;div&gt;&lt;span&gt;Total:&lt;/span&gt; &lt;strong&gt;$100.00&lt;/strong&gt;&lt;/div&gt;</span>
+    val := page.<span class="syntax-func">Ping</span>(<span class="syntax-string">"Total:"</span>).<span class="syntax-func">Right</span>(<span class="syntax-type">1</span>).<span class="syntax-func">Text</span>()
+    
+    fmt.<span class="syntax-func">Printf</span>(<span class="syntax-string">"EXTRACTED DATA: %s\\n"</span>, val)
+}</code>`,
+            es: `<code><span class="syntax-keyword">package</span> main
+
+<span class="syntax-keyword">import</span> (
+    <span class="syntax-string">"fmt"</span>
+    <span class="syntax-string">"sonar"</span>
+)
+
+<span class="syntax-keyword">func</span> <span class="syntax-func">main</span>() {
+    <span class="syntax-comment">// &gt; INICIANDO SECUENCIA SONAR</span>
+    s := sonar.<span class="syntax-func">New</span>(sonar.Config{
+        Driver: sonar.Static,
+    })
+
+    <span class="syntax-comment">// &gt; ADQUIRIENDO OBJETIVO URL</span>
+    page, _ := s.<span class="syntax-func">Navigate</span>(<span class="syntax-string">"https://target.com/invoice/x"</span>)
+
+    <span class="syntax-comment">// &gt; PING: "Total" | ECHO: Right(1) | CAPTURE</span>
+    <span class="syntax-comment">// HTML: &lt;div&gt;&lt;span&gt;Total:&lt;/span&gt; &lt;strong&gt;$100.00&lt;/strong&gt;&lt;/div&gt;</span>
+    val := page.<span class="syntax-func">Ping</span>(<span class="syntax-string">"Total:"</span>).<span class="syntax-func">Right</span>(<span class="syntax-type">1</span>).<span class="syntax-func">Text</span>()
+    
+    fmt.<span class="syntax-func">Printf</span>(<span class="syntax-string">"DATOS EXTRAÍDOS: %s\\n"</span>, val)
+}</code>`
+        };
+
+        let currentLang = 'en';
+
+        function updateContent() {
+            // Update Text Elements
+            document.querySelectorAll('[data-i18n]').forEach(el => {
+                const key = el.getAttribute('data-i18n');
+                if(translations[currentLang][key]) {
+                    el.innerText = translations[currentLang][key];
+                }
+            });
+
+            // Update Code Block innerHTML
+            document.getElementById('code-block').innerHTML = codeComments[currentLang];
+
+            // Update Toggle Button Text
+            const toggleText = currentLang === 'en' ? 'ES' : 'EN'; // Show what you will switch TO
+            const currentLabel = currentLang === 'en' ? 'EN' : 'ES'; // Show what is currently active (used below)
+            
+            // Just update button text to show current selection
+            document.getElementById('lang-toggle-desktop').innerText = currentLabel;
+            document.getElementById('lang-toggle-mobile').innerText = currentLabel;
+            
+            // Update lang attribute
+            document.documentElement.lang = currentLang;
+        }
+
+        function toggleLanguage() {
+            currentLang = currentLang === 'en' ? 'es' : 'en';
+            updateContent();
+        }
+
+        // Event Listeners
+        document.getElementById('lang-toggle-desktop').addEventListener('click', toggleLanguage);
+        document.getElementById('lang-toggle-mobile').addEventListener('click', toggleLanguage);
+
+        // --- Mobile Menu Logic ---
+        const mobileMenuBtn = document.getElementById('mobile-menu-btn');
+        const mobileMenu = document.getElementById('mobile-menu');
+
+        mobileMenuBtn.addEventListener('click', () => {
+            mobileMenu.classList.toggle('open');
+            // Toggle icon based on state (optional visual flair)
+            const icon = mobileMenu.classList.contains('open') ? 'x' : 'menu';
+            mobileMenuBtn.innerHTML = `<i data-lucide="${icon}" width="24" height="24"></i>`;
+            lucide.createIcons();
+        });
+
+        // Close mobile menu when clicking a link
+        document.querySelectorAll('#mobile-menu a').forEach(link => {
+            link.addEventListener('click', () => {
+                mobileMenu.classList.remove('open');
+                mobileMenuBtn.innerHTML = `<i data-lucide="menu" width="24" height="24"></i>`;
+                lucide.createIcons();
+            });
+        });
+
+        // --- Init ---
+        lucide.createIcons();
+
+        // Copy to Clipboard Logic
+        const copyContainer = document.getElementById('copy-container');
+        const cmdText = document.getElementById('cmd-text').innerText;
+        const iconContainer = document.getElementById('copy-icon-container');
+
+        copyContainer.addEventListener('click', () => {
+            const tempInput = document.createElement("input");
+            tempInput.value = cmdText;
+            document.body.appendChild(tempInput);
+            tempInput.select();
+            document.execCommand("copy");
+            document.body.removeChild(tempInput);
+
+            iconContainer.innerHTML = '<i data-lucide="check-circle" width="20" height="20" class="text-emerald-500"></i>';
+            lucide.createIcons();
+
+            setTimeout(() => {
+                iconContainer.innerHTML = '<i data-lucide="copy" width="20" height="20"></i>';
+                lucide.createIcons();
+            }, 2000);
+        });
+    </script>
+</body>
+</html>
